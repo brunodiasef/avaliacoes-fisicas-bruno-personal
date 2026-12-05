@@ -240,6 +240,14 @@
   #dlg-av summary { cursor: pointer; }
   .previa { background: var(--fundo); border-radius: 8px; padding: 8px 10px; font-size: 12.5px; margin-top: 12px; min-height: 18px; }
   .aluno-item .info { color: var(--cinza); font-size: 12px; margin-top: 2px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border: 1px solid #c4c9d2; border-radius: 999px; background: #fff; font-size: 13px; cursor: pointer; user-select: none; transition: background .15s ease, border-color .15s ease, color .15s ease; }
+  .chip input { accent-color: var(--azul); width: 16px; height: 16px; margin: 0; cursor: pointer; }
+  .chip:has(input:checked) { background: var(--fundo); border-color: var(--azul); color: var(--azul); font-weight: 600; }
+  .chip:has(input:focus-visible) { outline: 2px solid var(--azul); outline-offset: 2px; }
+  .sel-acoes { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+  .sel-aviso { color: var(--ruim); font-size: 12.5px; }
+  .sel-resumo { font-weight: 600; text-transform: none; letter-spacing: 0; color: var(--cinza); font-size: 12.5px; margin-left: 6px; }
   h2.tit { font-size: 15px; text-transform: uppercase; letter-spacing: .4px; color: var(--azul); margin: 14px 0 10px; }
   .vazio { background: #fff; border-radius: 10px; padding: 16px; color: var(--cinza); }
   @media (prefers-reduced-motion: reduce) { #logo-abertura { animation: none; } #login, #abertura { transition: none; } }
@@ -329,6 +337,14 @@
     </div>
   </header>
   <div class="kpis" id="kpis"></div>
+  <section class="menu" id="m-selecao">
+    <button type="button" aria-expanded="false"><span>Avaliações no relatório <small id="sel-resumo" class="sel-resumo"></small></span><span class="seta">▼</span></button>
+    <div class="painel"><div class="interno"><div class="pad">
+      <p class="dica">Marque as avaliações que entram no relatório: cards, tabelas, gráficos, análise e PDF.</p>
+      <div id="sel-datas" class="chips"></div>
+      <div class="sel-acoes"><button type="button" class="mini" id="sel-todas">Marcar todas</button><button type="button" class="mini" id="sel-ultimas">Só as 2 últimas</button><span id="sel-aviso" class="sel-aviso" role="status"></span></div>
+    </div></div></div>
+  </section>
   <div id="menus"></div>
   <section class="menu" id="m-analise">
     <button type="button" aria-expanded="false"><span>Análise e classificação/meta</span><span class="seta">▼</span></button>
@@ -804,13 +820,47 @@ function celulas(l, comItem, si, li){
   const tds = arr.map((v,i)=>`<td class="${i==n?"last":""} ${v!=null&&v===mn?"min":""}">${f(v,d)}</td>`).join("");
   return comItem ? `<tr class="item" tabindex="0" data-s="${si}" data-l="${li}" title="Ver gráfico de ${esc(nome)}"><th>${esc(nome)}</th>${tds}${dl}</tr>` : `<tr><th>${esc(nome)}</th>${tds}${dl}</tr>`;
 }
+let AL_TODO = null, SOU_ADMIN = false, SEL = new Set();
+const chaveSel = id => "selecao-" + id;
 function abrirRelatorio(al, souAdmin){
+  AL_TODO = al; SOU_ADMIN = souAdmin;
+  const todas = ordenarAv(al.avaliacoes).map(a => a.data);
+  let salvo = null; try { salvo = JSON.parse(guarda.get(chaveSel(al.id)) || "null"); } catch {}
+  const valido = Array.isArray(salvo) ? salvo.filter(d => todas.includes(d)) : [];
+  SEL = new Set(valido.length ? valido : todas);
+  $("m-selecao").classList.remove("aberto"); $("m-selecao").querySelector("button").setAttribute("aria-expanded", false);
+  $("sel-aviso").textContent = "";
+  desenhar(true);
+}
+function renderSeletor(){
+  const todas = ordenarAv(AL_TODO.avaliacoes);
+  $("sel-datas").innerHTML = todas.map(a => `<label class="chip"><input type="checkbox" value="${a.data}" ${SEL.has(a.data) ? "checked" : ""}>${isoParaBr(a.data)}</label>`).join("");
+  $("sel-resumo").textContent = `(${SEL.size} de ${todas.length})`;
+  $("sel-ultimas").hidden = todas.length < 3;
+}
+function mudarSelecao(nova){
+  if (!nova.size) { $("sel-aviso").textContent = "Deixe pelo menos uma avaliação marcada."; renderSeletor(); return; }
+  $("sel-aviso").textContent = ""; SEL = nova;
+  const todas = ordenarAv(AL_TODO.avaliacoes).map(a => a.data);
+  guarda.set(chaveSel(AL_TODO.id), SEL.size === todas.length ? null : JSON.stringify([...SEL]));
+  desenhar(false);
+}
+$("sel-datas").addEventListener("change", e => {
+  const c = e.target.closest("input[type=checkbox]"); if (!c) return;
+  const nova = new Set(SEL); c.checked ? nova.add(c.value) : nova.delete(c.value); mudarSelecao(nova);
+});
+$("sel-todas").addEventListener("click", () => mudarSelecao(new Set(ordenarAv(AL_TODO.avaliacoes).map(a => a.data))));
+$("sel-ultimas").addEventListener("click", () => mudarSelecao(new Set(ordenarAv(AL_TODO.avaliacoes).slice(-2).map(a => a.data))));
+function desenhar(animar){
+  const al = { ...AL_TODO, avaliacoes: ordenarAv(AL_TODO.avaliacoes).filter(a => SEL.has(a.data)) }, souAdmin = SOU_ADMIN;
+  fechar(); renderSeletor();
   AL = al; const dados = montarDados(al); D = dados.D; SECOES = dados.secoes; EXTRA = dados;
   const n = D.length-1, C = SECOES[0].linhas, desde = D[0].slice(3);
   $("conta").innerHTML = `${souAdmin ? "Administrador" : "Aluno"}: ${esc(auth.currentUser.email)}`;
   $("voltar").hidden = !souAdmin;
   $("sub1").innerHTML = `<b>Aluno:</b> ${esc(al.nome)} · <b>Sexo:</b> ${esc(al.sexo)} · <b>Idade atual:</b> ${esc(idadeTexto(al))}`;
-  $("sub2").innerHTML = `<b>Período:</b> ${n ? `${D[0]} a ${D[n]}` : D[0]} · <b>${D.length} ${D.length>1?"avaliações":"avaliação"}</b> · <b>Protocolo:</b> ${esc(al.protocolo || "Pollock 7 dobras")}`;
+  const total = (AL_TODO.avaliacoes || []).length, parte = D.length < total ? ` (de ${total})` : "";
+  $("sub2").innerHTML = `<b>Período:</b> ${n ? `${D[0]} a ${D[n]}` : D[0]} · <b>${D.length} ${D.length>1?"avaliações":"avaliação"}${parte}</b> · <b>Protocolo:</b> ${esc(al.protocolo || "Pollock 7 dobras")}`;
   $("kpis").innerHTML = KPI_FINAL = dados.kpis.map(([rot,i,bom]) => { const l=C[i], a=l[1], x=a[n]-a[0], u=l[3];
     return `<div class="kpi"><div class="l">${rot} — atual</div><div class="v">${f(a[n],1)} <small>${u}</small></div><div class="d">desde ${desde}: <b class="${classe(x,bom)}">${sinal(x)}${f(Math.abs(x),1)} ${u}</b></div></div>`; }).join("");
   $("menus").innerHTML = SECOES.map((s,si)=>{
@@ -823,6 +873,7 @@ function abrirRelatorio(al, souAdmin){
   $("analise").innerHTML = dados.analise;
   $("m-analise").classList.remove("aberto");
   montarPdf();
+  if (!animar) { document.querySelectorAll("#menus .menu").forEach(m => { m.classList.add("revela","visivel"); }); return; }
   $("admin").hidden = true; $("app").hidden = false; esconderAbertura(); scrollTo(0,0);
   // Animações de entrada
   revelar([document.querySelector("#app header")],0);
