@@ -293,10 +293,14 @@
     </div>
   </header>
   <div class="barra" style="margin-top:12px"><span></span><span class="acoes">
+    <a class="mini" id="ficha-branco" href="ficha-avaliacao.pdf" download="ficha-avaliacao.pdf">Ficha em branco</a>
+    <label class="mini" id="importar-pdf-novo" for="arq-pdf">Importar PDF</label>
     <label class="mini" id="importar-novo" for="arq-app">Importar do app</label>
     <button type="button" class="mini salvar" id="novo-aluno">+ Novo aluno</button>
     <button type="button" class="mini sair">Sair</button></span></div>
   <input type="file" id="arq-app" accept=".json,application/json" hidden>
+  <input type="file" id="arq-pdf" accept=".pdf,application/pdf" multiple hidden>
+  <div id="pdf-msg" class="erro" role="status"></div>
 
   <div id="vista-lista">
     <h2 class="tit">Alunos</h2>
@@ -323,7 +327,7 @@
       <div class="dlg-acoes"><button type="button" class="mini perigo" id="a-excluir" hidden>Excluir aluno</button><button type="submit" class="mini salvar">Salvar dados do aluno</button></div>
     </form>
     <div class="caixa" id="caixa-av">
-      <div class="topo-caixa"><h3>Avaliações</h3><span style="display:flex;gap:8px;flex-wrap:wrap"><label class="mini" id="importar-av" for="arq-app">Importar do app</label><button type="button" class="mini salvar" id="nova-av">+ Nova avaliação</button></span></div>
+      <div class="topo-caixa"><h3>Avaliações</h3><span style="display:flex;gap:8px;flex-wrap:wrap"><label class="mini" id="importar-pdf-av" for="arq-pdf">Importar PDF</label><label class="mini" id="importar-av" for="arq-app">Importar do app</label><button type="button" class="mini salvar" id="nova-av">+ Nova avaliação</button></span></div>
       <div id="imp-msg" class="erro" role="status"></div>
       <div id="lista-av"></div>
     </div>
@@ -549,7 +553,7 @@ function abrirAdmin(lista){
       <div class="info">${n ? `${n} ${n>1?"avaliações":"avaliação"} · última em ${isoParaBr(av[n-1].data)}` : "Nenhuma avaliação lançada"}</div></div>
       <span class="acoes" style="display:flex;gap:8px"><button type="button" class="mini" data-editar="${esc(a.id)}">Editar</button><button type="button" class="mini" data-abrir="${esc(a.id)}" ${n?"":"disabled"}>Abrir relatório</button></span></div>`; }).join("")
     : `<div class="vazio">Nenhum aluno cadastrado ainda. Clique em “+ Novo aluno” para adicionar o primeiro.</div>`;
-  $("vista-editor").hidden = true; $("vista-lista").hidden = false; $("novo-aluno").hidden = false; $("importar-novo").hidden = false;
+  $("vista-editor").hidden = true; $("vista-lista").hidden = false; $("novo-aluno").hidden = false; $("importar-novo").hidden = false; $("importar-pdf-novo").hidden = false; $("ficha-branco").hidden = false;
   $("app").hidden = true; $("admin").hidden = false; esconderAbertura(); scrollTo(0,0);
 }
 $("lista-alunos").addEventListener("click", e => {
@@ -566,13 +570,13 @@ function abrirEditor(a){
   v("a-nome", a?.nome); v("a-email", a?.email); v("a-sexo", a?.sexo); v("a-nasc", a?.nascimento);
   v("a-idade", a?.nascimento ? "" : a?.idade); v("a-altura", a?.altura != null ? f(a.altura, 2) : "");
   v("a-meta", a?.meta != null ? String(a.meta).replace(".", ",") : ""); v("a-obs", a?.observacoes); v("a-notaperi", a?.notaPerimetria);
-  $("a-erro").textContent = ""; $("imp-msg").textContent = ""; $("a-excluir").hidden = !a;
+  $("a-erro").textContent = ""; $("imp-msg").textContent = ""; $("pdf-msg").textContent = ""; $("a-excluir").hidden = !a;
   renderAv();
-  $("vista-lista").hidden = true; $("novo-aluno").hidden = true; $("importar-novo").hidden = true; $("vista-editor").hidden = false; scrollTo(0,0);
+  $("vista-lista").hidden = true; $("novo-aluno").hidden = true; $("importar-novo").hidden = true; $("importar-pdf-novo").hidden = true; $("ficha-branco").hidden = true; $("vista-editor").hidden = false; scrollTo(0,0);
 }
 function renderAv(){
   const caixa = $("caixa-av");
-  $("importar-av").hidden = !edit;
+  $("importar-av").hidden = !edit; $("importar-pdf-av").hidden = !edit;
   if (!edit) { caixa.querySelector("#nova-av").disabled = true; $("lista-av").innerHTML = `<p class="dica">Salve os dados do aluno para poder lançar avaliações.</p>`; return; }
   caixa.querySelector("#nova-av").disabled = false;
   const av = ordenarAv(edit.avaliacoes);
@@ -700,14 +704,130 @@ function lerPacote(texto){
 const semAcento = s => (s||"").normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase().trim();
 $("arq-app").addEventListener("change", async e => {
   const arq = e.target.files[0]; e.target.value = ""; if (!arq) return;
-  const naLista = !$("vista-lista").hidden, msg = $("imp-msg"); msg.classList.remove("ok"); msg.textContent = "";
   let pac; try { pac = lerPacote(await arq.text()); } catch { return alert("Este arquivo não veio do botão “Exportar para o relatório” do app de personal."); }
+  importarPacote(pac);
+});
+
+// ===== Importar PDF de avaliação (MFIT Personal, comparação do app de personal ou o relatório gerado aqui) =====
+// <leitor-pdf>
+const nPdf = s => semAcento(s).replace(/[^a-z]/g, "");
+const DOBRA_PDF = { subescapular:"sub", tricipital:"tri", triceps:"tri", peitoral:"pei", axilarmedia:"axi", abdominal:"abd", suprailiaca:"sup", coxa:"cox" };
+const PERI_PDF = { torax:"torax", ombro:"ombro", ombros:"ombro", cintura:"cintura", abdomen:"abdomen", quadril:"quadril" };
+// No MFIT o braço vem sem dizer se é relaxado ou contraído: entra como contraído (é como o Bruno mede lá)
+const MEMBRO_PDF = { braco:"bracoCon", bracorelaxado:"bracoRel", bracocontraido:"bracoCon", antebraco:"ant", coxa:"coxa", coxaproximal:"coxa", panturrilha:"pant", perna:"pant" };
+function chavePeriPdf(r){
+  if (PERI_PDF[r]) return PERI_PDF[r];
+  const m = r.match(/^(.+?)(direit[ao]|esquerd[ao]|d|e)$/);
+  return m && MEMBRO_PDF[m[1]] ? MEMBRO_PDF[m[1]] + (m[2][0] === "d" ? "D" : "E") : null;
+}
+// Separa o nome da medida dos números do fim da linha ("—" = não medido)
+function linhaPdf(l){
+  const t = l.split(" "), vals = []; let i = t.length, dec = 0;
+  for (; i > 0; i--) { const x = t[i-1];
+    if (/^[+\-−]?\d+(?:[.,]\d+)?$/.test(x)) { vals.unshift(Number(x.replace(",", ".").replace("−", "-"))); dec = Math.max(dec, (x.split(/[.,]/)[1] || "").length); }
+    else if (x === "—") vals.unshift(null);
+    else if (!(/^(cm|mm|kg|%)$/i.test(x) && !vals.length)) break; }
+  return { rot: nPdf(t.slice(0, i).join("")), vals, dec };
+}
+function lerLinhasPdf(linhas){
+  linhas = linhas.map(l => l.replace(/\s+/g, " ").trim()).filter(Boolean);
+  const tudo = linhas.join(" "), avs = new Map(), dataIso = d => { const [a,b,c] = d.split("/"); return `${c.length === 2 ? "20"+c : c}-${b}-${a}`; };
+  const av = d => avs.get(d) || avs.set(d, { data: d, peso: null, dobras: {}, peri: {}, gordura: null, tol: 0 }).get(d);
+  let m, nome = "", sexo = null, idade = null, idadeAv = null, altura = null, datas = [], sec = "";
+  if (m = tudo.match(/Aluno: (.+?) · Sexo: (Masculino|Feminino)(?: · Idade atual: (\d+) anos)?/)) { nome = m[1]; sexo = m[2]; idade = m[3] ? Number(m[3]) : null; }
+  if (m = tudo.match(/estatura de (\d[.,]\d+) m/)) altura = Number(m[1].replace(",", ".")) * 100;
+  const unica = (m = tudo.match(/Data da avaliação (\d{2}\/\d{2}\/\d{4})/)) ? dataIso(m[1]) : null;   // PDF de uma avaliação só (MFIT)
+  if (unica) datas = [unica];
+  linhas.forEach((l, i) => {
+    if (!nome && /Voltar$/.test(l) && linhas[i+1] && !/\d/.test(linhas[i+1])) nome = linhas[i+1];
+    if (!nome && (m = l.match(/^Comparação de avaliações — (.+)$/))) nome = m[1];
+    const r = nPdf(l), ds = l.match(/\b\d{2}\/\d{2}\/(?:\d{4}|\d{2})\b/g);
+    if (!unica && ds && !l.replace(/\d{2}\/\d{2}\/\d{2,4}/g, "").replace(/Indicador|Dobra|Medida|Δ total/g, "").trim()) { datas = [...new Set(ds.map(dataIso))]; return; }
+    if (/^perimetria(cm)?$/.test(r)) { sec = "peri"; return; }
+    if (/^(antropometria|dobrascutaneas(mm)?)$/.test(r)) { sec = "dob"; return; }
+    if (/^(resumogeral|composicaocorporal.*)$/.test(r)) { sec = "comp"; return; }
+    if (/^(outros|resultados|graficos|analise|evolucao.*)$/.test(r)) { sec = ""; return; }
+    const { rot, vals, dec } = linhaPdf(l); if (!rot || !vals.length) return;
+    if (unica && rot === "idade") idadeAv = vals[0];
+    if (unica && rot === "estatura" && vals[0]) altura = vals[0] < 3 ? vals[0] * 100 : vals[0];
+    if (!datas.length || vals.length < datas.length) return;
+    const por = fn => datas.forEach((d, j) => { if (vals[j] != null) fn(av(d), vals[j]); });
+    if (rot === "peso" || rot === "pesokg") { if (sec === "comp" || unica) por((a, v) => a.peso = v); }
+    else if (rot === "gordura" && sec === "comp") por((a, v) => { a.gordura = v; a.tol = 0.5 / 10 ** dec + 0.005; });
+    else if (sec === "dob" && DOBRA_PDF[rot]) por((a, v) => a.dobras[DOBRA_PDF[rot]] = v);
+    else if (sec === "peri") { const k = chavePeriPdf(rot); if (k) por((a, v) => a.peri[k] = v); }
+  });
+  if (nome && nome === nome.toUpperCase()) nome = nome.toLowerCase().replace(/(^|\s)\S/g, c => c.toUpperCase());
+  const ok = [], ignoradas = [];
+  [...avs.values()].sort((a, b) => a.data < b.data ? -1 : 1).forEach(a => {
+    const dobras = {}; DOBRAS.forEach(([k]) => dobras[k] = positivo(a.dobras[k]));
+    if (isNaN(new Date(a.data + "T12:00")) || !positivo(a.peso) || Object.values(dobras).some(v => v == null)) { ignoradas.push(isoParaBr(a.data)); return; }
+    const peri = {}; Object.entries(a.peri).forEach(([k, v]) => { if (positivo(v) != null) peri[k] = v; });
+    const nova = { data: a.data, peso: a.peso, dobras, peri }; if (unica && positivo(idadeAv)) nova.idade = Math.round(idadeAv);
+    ok.push({ av: nova, sexo, altura, gordura: positivo(a.gordura), tol: a.tol });
+  });
+  return { nome: nome.trim(), nascimento: null, idade, ok, ignoradas };
+}
+// Ficha padrão do site (ficha-avaliacao.pdf): lê os campos preenchidos (f_ dados, d_ dobras, p_ perimetria)
+function lerFichaPdf(c){
+  if (!Object.keys(c).some(k => /^[dp]_/.test(k))) return null;
+  const tx = k => String(Array.isArray(c[k]) ? c[k][0] ?? "" : c[k] ?? "").trim();
+  const num = k => { const t = tx(k).replace(",", "."); return /^\d+(\.\d+)?$/.test(t) ? positivo(Number(t)) : null; };
+  const m = tx("f_data").match(/^(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})$/), sx = semAcento(tx("f_sexo"))[0];
+  const data = m ? `${m[3].length === 2 ? "20" + m[3] : m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}` : "";
+  const dobras = {}, peri = {}; DOBRAS.forEach(([k]) => dobras[k] = num("d_" + k));
+  Object.keys(c).forEach(k => { if (k.startsWith("p_") && num(k) != null) peri[k.slice(2)] = num(k); });
+  const r = { nome: tx("f_nome"), nascimento: null, idade: num("f_idade") && Math.round(num("f_idade")), ok: [], ignoradas: [] };
+  if (!data || isNaN(new Date(data + "T12:00")) || !num("f_peso") || Object.values(dobras).some(v => v == null)) { r.ignoradas.push(tx("f_data") || "ficha sem data"); return r; }
+  const av = { data, peso: num("f_peso"), dobras, peri }; if (r.idade) av.idade = r.idade;
+  r.ok.push({ av, sexo: sx === "m" ? "Masculino" : sx === "f" ? "Feminino" : null, altura: num("f_altura") && (num("f_altura") < 3 ? num("f_altura") * 100 : num("f_altura")), gordura: null, tol: 0 });
+  return r;
+}
+// </leitor-pdf>
+const PDFJS = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/";
+let pdfjs = null;
+async function linhasDoPdf(arq){
+  if (!pdfjs) { pdfjs = await import(PDFJS + "pdf.min.mjs"); pdfjs.GlobalWorkerOptions.workerSrc = PDFJS + "pdf.worker.min.mjs"; }
+  const pdf = await pdfjs.getDocument({ data: new Uint8Array(await arq.arrayBuffer()) }).promise, out = []; out.campos = {};
+  for (let p = 1; p <= pdf.numPages; p++) {
+    const pag = await pdf.getPage(p);
+    (await pag.getAnnotations()).forEach(a => { if (a.fieldName) out.campos[a.fieldName] = a.fieldValue; });
+    const its = (await pag.getTextContent()).items.filter(i => i.str.trim()).map(i => ({ s: i.str, x: i.transform[4], y: i.transform[5] }));
+    its.sort((a, b) => b.y - a.y || a.x - b.x);
+    let lin = [], y = null; const fecha = () => { if (lin.length) out.push(lin.sort((a, b) => a.x - b.x).map(i => i.s).join(" ")); lin = []; };
+    its.forEach(i => { if (y != null && Math.abs(i.y - y) > 3) fecha(); y = i.y; lin.push(i); }); fecha();
+  }
+  return out;
+}
+$("arq-pdf").addEventListener("change", async e => {
+  const arqs = [...e.target.files]; e.target.value = ""; if (!arqs.length) return;
+  const st = $("pdf-msg"); st.classList.add("ok"); st.textContent = arqs.length > 1 ? `Lendo ${arqs.length} PDFs…` : "Lendo o PDF…";
+  const pac = { nome: "", nascimento: null, idade: null, ok: [], ignoradas: [] };
+  try {
+    for (const arq of arqs) {
+      let linhas; try { linhas = await linhasDoPdf(arq); } catch { return alert(`Não consegui abrir “${arq.name}”. Verifique a internet e se o arquivo é mesmo um PDF.`); }
+      const p = lerFichaPdf(linhas.campos) || lerLinhasPdf(linhas);
+      if (!p.ok.length && !p.ignoradas.length) return alert(`Não encontrei avaliações em “${arq.name}”.\n\nO site lê a ficha padrão preenchida (botão “Ficha em branco”) e três tipos de PDF: o do MFIT Personal, a comparação de avaliações do app de personal e o relatório gerado aqui. PDF escaneado (foto) não funciona.`);
+      if (pac.nome && p.nome && semAcento(pac.nome) !== semAcento(p.nome)) return alert(`Os PDFs são de alunos diferentes (${pac.nome} e ${p.nome}). Envie os PDFs de um aluno por vez.`);
+      pac.nome ||= p.nome; pac.idade ??= p.idade;
+      p.ok.forEach(x => { if (!pac.ok.some(y => y.av.data === x.av.data)) pac.ok.push(x); });
+      pac.ignoradas.push(...p.ignoradas);
+    }
+  } finally { st.textContent = ""; }
+  pac.ok.sort((a, b) => a.av.data < b.av.data ? -1 : 1);
+  pac.ignoradas = [...new Set(pac.ignoradas)].filter(d => !pac.ok.some(x => isoParaBr(x.av.data) === d));
+  importarPacote(pac);
+});
+
+// Lança no painel as avaliações lidas de um arquivo (do app ou de PDF)
+async function importarPacote(pac){
+  const naLista = !$("vista-lista").hidden, msg = $("imp-msg"); msg.classList.remove("ok"); msg.textContent = "";
   if (!pac.ok.length) return alert(`O arquivo não tem nenhuma avaliação com peso e as 7 dobras preenchidos${pac.ignoradas.length ? ` (${pac.ignoradas.length} incompletas)` : ""}.`);
   let alvo = naLista ? null : edit;
   if (naLista) {
     const mesmo = alunos.find(x => semAcento(x.nome) === semAcento(pac.nome));
     if (mesmo && confirm(`Já existe ${mesmo.nome} no painel. Importar as avaliações para esse aluno?\n\nOK = importar para ${mesmo.nome}\nCancelar = criar outro aluno`)) alvo = mesmo;
-  }
+  } else if (pac.nome && semAcento(pac.nome) !== semAcento(alvo.nome) && !confirm(`O arquivo é de ${pac.nome}, mas o aluno aberto é ${alvo.nome}.\n\nImportar para ${alvo.nome} mesmo assim?`)) return;
   const ultima = pac.ok[pac.ok.length - 1], datas = new Set((alvo?.avaliacoes || []).map(a => a.data));
   const novas = pac.ok.filter(x => !datas.has(x.av.data)).map(x => x.av), repetidas = pac.ok.length - novas.length;
   const resumo = `${novas.length} avaliação(ões) nova(s) para importar` + (repetidas ? `; ${repetidas} com data já lançada serão mantidas como estão` : "") + (pac.ignoradas.length ? `; ${pac.ignoradas.length} incompleta(s) ficarão de fora (${pac.ignoradas.join(", ")})` : "") + ".";
@@ -719,21 +839,26 @@ $("arq-app").addEventListener("change", async e => {
       ({ id, ...dados } = alvo);
       dados = { ...dados, avaliacoes: ordenarAv([...(alvo.avaliacoes || []), ...novas]) };
       if (!dados.altura && ultima.altura) dados.altura = ultima.altura / 100;
-      if (!dados.sexo) dados.sexo = ultima.sexo;
-      if (!dados.nascimento && dados.idade == null && pac.nascimento) dados.nascimento = pac.nascimento;
+      if (!dados.sexo && ultima.sexo) dados.sexo = ultima.sexo;
+      if (!dados.nascimento && dados.idade == null) { if (pac.nascimento) dados.nascimento = pac.nascimento; else if (pac.idade != null) dados.idade = pac.idade; }
     } else {
       const nome = pac.nome || "Aluno importado";
       id = (semAcento(nome).replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,40) || "aluno") + "-" + Math.random().toString(36).slice(2,6);
-      dados = { nome, email: "", sexo: ultima.sexo, nascimento: pac.nascimento, idade: pac.nascimento ? null : (ultima.av.idade ?? null),
+      dados = { nome, email: "", sexo: ultima.sexo || "", nascimento: pac.nascimento, idade: pac.nascimento ? null : (pac.idade ?? ultima.av.idade ?? null),
         altura: ultima.altura ? ultima.altura / 100 : null, meta: null, observacoes: "", notaPerimetria: "", protocolo: "Pollock 7 dobras", avaliacoes: ordenarAv(novas) };
     }
+    // % de gordura escrito no PDF: só fica como "informado" se for diferente do que o site calcula pelas dobras
+    let informados = 0;
+    pac.ok.forEach(x => { if (x.gordura == null || !novas.includes(x.av)) return;
+      const c = calcular(dados, x.av).g; if (c == null || Math.abs(c - x.gordura) > x.tol) { x.av.gordura = x.gordura; informados++; } });
     await setDoc(doc(db, "alunos", id), dados); salvoLocal(id, dados);
     abrirEditor(edit);
-    const faltam = [!edit.email && "e-mail de acesso", !edit.altura && "altura", !edit.nascimento && edit.idade == null && "data de nascimento"].filter(Boolean);
-    msg.textContent = `Importadas ${novas.length} avaliação(ões).` + (faltam.length ? ` Complete nos dados do aluno: ${faltam.join(", ")}.` : "");
+    const faltam = [!edit.email && "e-mail de acesso", !edit.sexo && "sexo", !edit.altura && "altura", !edit.nascimento && edit.idade == null && "data de nascimento"].filter(Boolean);
+    msg.textContent = `Importadas ${novas.length} avaliação(ões).` + (informados ? ` Em ${informados}, o % de gordura ficou o do PDF (informado), porque é diferente do calculado pelas dobras.` : "")
+      + (faltam.length ? ` Complete nos dados do aluno: ${faltam.join(", ")}.` : "");
     msg.classList.add("ok");
   } catch { alert("Não consegui salvar a importação. Verifique a internet e tente de novo."); }
-});
+}
 
 // ===== Relatório =====
 let AL = null, D = [], SECOES = [], EXTRA = {}, KPI_FINAL = "";
